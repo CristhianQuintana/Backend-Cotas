@@ -26,6 +26,26 @@ describe('PlaybackMediaTicketStore', () => {
     await expect(store.get(ticket.id)).resolves.toBeNull();
   });
 
+  it('revokeForDevice solo invalida tickets de ese aparato', async () => {
+    const store = new PlaybackMediaTicketStore(baseConfig(), null);
+    await store.onModuleInit();
+    const a = await store.issue({
+      upstreamUrl: 'http://stream.test.local/live/1',
+      protocolHint: 'hls',
+      userId: 'u1',
+      deviceId: 'tv',
+    });
+    const b = await store.issue({
+      upstreamUrl: 'http://stream.test.local/live/2',
+      protocolHint: 'hls',
+      userId: 'u1',
+      deviceId: 'phone',
+    });
+    await expect(store.revokeForDevice('tv')).resolves.toBe(1);
+    await expect(store.get(a.id)).resolves.toBeNull();
+    await expect(store.get(b.id)).resolves.toMatchObject({ deviceId: 'phone' });
+  });
+
   it('falla en emisión si Redis está habilitado pero no disponible (fail-closed)', async () => {
     const store = new PlaybackMediaTicketStore(
       baseConfig({ redisEnabled: true } as Partial<AppConfig>),

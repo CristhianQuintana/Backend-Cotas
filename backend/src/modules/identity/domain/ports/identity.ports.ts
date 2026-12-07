@@ -147,6 +147,17 @@ export interface DeviceLinkRepository {
 
 export type DevicePresenceCode = 'online' | 'inactive';
 
+export type StreamCodeSourceCode = 'manual' | 'qr_transfer';
+
+/** Metadatos de Stream Code visibles en Mis dispositivos (sin contraseña). */
+export interface DeviceStreamCodeView {
+  active: boolean;
+  source: StreamCodeSourceCode | null;
+  host: string | null;
+  usernameMasked: string | null;
+  updatedAt: string | null;
+}
+
 export interface DeviceView {
   id: string;
   platform: DevicePlatformCode;
@@ -157,6 +168,22 @@ export interface DeviceView {
   lastSeenAt: string | null;
   createdAt: string;
   current: boolean;
+  streamCode: DeviceStreamCodeView;
+}
+
+export interface DeviceRemoteRevokeTarget {
+  id: string;
+  deviceName: string | null;
+  pushToken: string | null;
+}
+
+export interface UpsertStreamCodeInput {
+  userId: string;
+  deviceId: string;
+  source: StreamCodeSourceCode;
+  host: string;
+  usernameMasked: string;
+  now: Date;
 }
 
 /** Resumen para pantallas de configuración (`used`/`limit` → "3/5 dispositivos"). */
@@ -277,6 +304,17 @@ export interface LineAccess {
     limit?: number,
   ): Promise<Array<{ userId: string; deviceId: string; deviceName: string | null }>>;
   revokeDevice(deviceId: string, userId: string, now: Date): Promise<'revoked' | 'not_found'>;
+  /** Snapshot pre-revoke (nombre + pushToken) para force-logout al aparato cerrado. */
+  findActiveDeviceForRevoke(
+    userId: string,
+    deviceId: string,
+  ): Promise<DeviceRemoteRevokeTarget | null>;
+  upsertStreamCodeMetadata(input: UpsertStreamCodeInput): Promise<'ok' | 'not_found'>;
+  clearStreamCodeMetadata(
+    userId: string,
+    deviceId: string,
+    now: Date,
+  ): Promise<'ok' | 'not_found'>;
   /** Ajusta ACTIVE al cupo actual (p. ej. tras bajar max_connections en XUI). */
   enforceDeviceQuota(
     userId: string,

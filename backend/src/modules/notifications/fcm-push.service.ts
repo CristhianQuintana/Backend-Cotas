@@ -27,6 +27,20 @@ export class FcmPushService {
     });
   }
 
+  /** Force-logout al aparato cerrado (TV): detener reproducción y limpiar sesión local. */
+  async notifyDeviceForceLogout(
+    tokens: readonly string[],
+    input: { deviceId: string; deviceName: string | null },
+  ): Promise<void> {
+    await this.notifyDeviceEvent(tokens, {
+      type: 'device_force_logout',
+      title: 'Sesión cerrada remotamente',
+      body: 'Tu sesión se cerró desde otro dispositivo.',
+      deviceId: input.deviceId,
+      deviceName: input.deviceName,
+    });
+  }
+
   /** Aparato sigue vinculado pero sin uso reciente (app en background / TV apagada). */
   async notifyDeviceInactive(
     tokens: readonly string[],

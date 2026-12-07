@@ -217,6 +217,12 @@ model Device {
   lastSeenAt           DateTime?      @map("last_seen_at") @db.Timestamptz(3)
   /** Última vez que se envió push de inactividad (null = aún no notificado o volvió a online). */
   inactiveNotifiedAt   DateTime?      @map("inactive_notified_at") @db.Timestamptz(3)
+  /** Metadatos de Stream Code reportados por el TV (nunca incluye contraseña). */
+  streamCodeActive         Boolean   @default(false) @map("stream_code_active")
+  streamCodeSource         String?   @map("stream_code_source") @db.VarChar(32)
+  streamCodeHost           String?   @map("stream_code_host") @db.VarChar(256)
+  streamCodeUsernameMasked String?   @map("stream_code_username_masked") @db.VarChar(80)
+  streamCodeUpdatedAt      DateTime? @map("stream_code_updated_at") @db.Timestamptz(3)
   createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   revokedAt            DateTime?      @map("revoked_at") @db.Timestamptz(3)
 

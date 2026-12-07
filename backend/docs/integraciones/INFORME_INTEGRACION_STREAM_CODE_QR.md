@@ -182,9 +182,15 @@ Clientes antiguos sin `transferStreamCode` siguen recibiendo solo tokens COTAS.
 | Unit transfer: approve sin seal → error; con seal → poll entrega una vez + retry window | OK |
 | E2E device-link clásico + transfer (fake seal) | Cubierto en `api.e2e-spec.ts` |
 
-## 9. Fuera de alcance
+## 9. Visibilidad y cierre remoto
 
-- CRUD de conexiones Stream Code en backend.
+Tras descifrar el sobre en el TV, llamar `PUT /devices/me/stream-code` con `source: "qr_transfer"` para que el móvil lo vea en Mis dispositivos. El cierre desde el móvil usa `DELETE /devices/:id` + FCM `device_force_logout`.
+
+Ver informe completo: [INFORME_CIERRE_SESION_Y_STREAM_CODE_MOVIL.md](./INFORME_CIERRE_SESION_Y_STREAM_CODE_MOVIL.md).
+
+## 10. Fuera de alcance
+
+- CRUD/bóveda permanente de conexiones Stream Code en backend.
 - Proxy de catálogo/playback a proveedores arbitrarios.
 - Sustituir o apagar `tv-auth` Google.
 - Exigir que el servidor IPTV sea COTAS.

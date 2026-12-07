@@ -93,6 +93,10 @@ export class PlaybackMediaTicketStore implements OnModuleInit, OnModuleDestroy {
     return `playback:user:${userId}`;
   }
 
+  private deviceKey(deviceId: string): string {
+    return `playback:device:${deviceId}`;
+  }
+
   private useRedis(): boolean {
     return Boolean(this.client) && this.ready && this.config.redisEnabled;
   }
@@ -137,6 +141,10 @@ export class PlaybackMediaTicketStore implements OnModuleInit, OnModuleDestroy {
       pipe.set(this.key(ticket.id), JSON.stringify(ticket), 'EX', ttlSec);
       pipe.sadd(this.userKey(ticket.userId), ticket.id);
       pipe.expire(this.userKey(ticket.userId), ttlSec);
+      if (ticket.deviceId) {
+        pipe.sadd(this.deviceKey(ticket.deviceId), ticket.id);
+        pipe.expire(this.deviceKey(ticket.deviceId), ttlSec);
+      }
       await pipe.exec();
       return ticket;
     }
@@ -189,6 +197,9 @@ export class PlaybackMediaTicketStore implements OnModuleInit, OnModuleDestroy {
         try {
           const ticket = JSON.parse(raw) as PlaybackMediaTicket;
           await this.client.srem(this.userKey(ticket.userId), id);
+          if (ticket.deviceId) {
+            await this.client.srem(this.deviceKey(ticket.deviceId), id);
+          }
         } catch {
           /* ignore */
         }
@@ -218,6 +229,48 @@ export class PlaybackMediaTicketStore implements OnModuleInit, OnModuleDestroy {
     let n = 0;
     for (const [id, ticket] of this.memory) {
       if (ticket.userId === userId) {
+        this.memory.delete(id);
+        n += 1;
+      }
+    }
+    return n;
+  }
+
+  /** Invalida tickets de un solo aparato (cierre remoto desde el móvil). */
+  async revokeForDevice(deviceId: string): Promise<number> {
+    if (!deviceId) {
+      return 0;
+    }
+    if (this.config.redisEnabled) {
+      if (!this.useRedis() || !this.client) {
+        return 0;
+      }
+      const ids = await this.client.smembers(this.deviceKey(deviceId));
+      if (ids.length === 0) {
+        return 0;
+      }
+      const raws = await this.client.mget(...ids.map((id) => this.key(id)));
+      const pipe = this.client.multi();
+      for (let i = 0; i < ids.length; i += 1) {
+        const id = ids[i]!;
+        pipe.del(this.key(id));
+        const raw = raws[i];
+        if (raw) {
+          try {
+            const ticket = JSON.parse(raw) as PlaybackMediaTicket;
+            pipe.srem(this.userKey(ticket.userId), id);
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+      pipe.del(this.deviceKey(deviceId));
+      await pipe.exec();
+      return ids.length;
+    }
+    let n = 0;
+    for (const [id, ticket] of this.memory) {
+      if (ticket.deviceId === deviceId) {
         this.memory.delete(id);
         n += 1;
       }

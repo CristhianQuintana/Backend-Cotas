@@ -19,6 +19,7 @@ import {
   type DeviceLinkRepository,
   type DeviceQuotaView,
   type DeviceRegistrationInput,
+  type DeviceRemoteRevokeTarget,
   type LineAccess,
   type LineCredentials,
   type LineSnapshotInput,
@@ -26,6 +27,7 @@ import {
   type SessionRepository,
   type SubscriptionSnapshot,
   type UpdateLocalUserInput,
+  type UpsertStreamCodeInput,
   type UserRepository,
 } from '../../src/modules/identity/domain/ports/identity.ports';
 import type { AuditRepository } from '../../src/modules/audit/domain/audit-repository';
@@ -46,6 +48,11 @@ type MemoryDevice = {
   revokedAt: Date | null;
   pushToken: string | null;
   inactiveNotifiedAt: Date | null;
+  streamCodeActive: boolean;
+  streamCodeSource: 'manual' | 'qr_transfer' | null;
+  streamCodeHost: string | null;
+  streamCodeUsernameMasked: string | null;
+  streamCodeUpdatedAt: Date | null;
 };
 
 export class InMemoryIdentity
@@ -378,6 +385,11 @@ export class InMemoryIdentity
       revokedAt: null,
       pushToken: null,
       inactiveNotifiedAt: null,
+      streamCodeActive: false,
+      streamCodeSource: null,
+      streamCodeHost: null,
+      streamCodeUsernameMasked: null,
+      streamCodeUpdatedAt: null,
     };
     this.devices.push(created);
     return created.id;
@@ -406,6 +418,21 @@ export class InMemoryIdentity
         lastSeenAt: device.lastSeenAt?.toISOString() ?? null,
         createdAt: device.createdAt.toISOString(),
         current: currentDeviceId !== null && device.id === currentDeviceId,
+        streamCode: device.streamCodeActive
+          ? {
+              active: true,
+              source: device.streamCodeSource,
+              host: device.streamCodeHost,
+              usernameMasked: device.streamCodeUsernameMasked,
+              updatedAt: device.streamCodeUpdatedAt?.toISOString() ?? null,
+            }
+          : {
+              active: false,
+              source: null,
+              host: null,
+              usernameMasked: null,
+              updatedAt: null,
+            },
       }));
     const snapshot = this.snapshots.get(userId);
     return {
@@ -471,6 +498,11 @@ export class InMemoryIdentity
     }
     device.status = 'REVOKED';
     device.revokedAt = now;
+    device.streamCodeActive = false;
+    device.streamCodeSource = null;
+    device.streamCodeHost = null;
+    device.streamCodeUsernameMasked = null;
+    device.streamCodeUpdatedAt = now;
     for (const session of this.sessions) {
       if (session.deviceId === deviceId && session.userId === userId && !session.revokedAt) {
         session.revokedAt = now;
@@ -478,6 +510,58 @@ export class InMemoryIdentity
       }
     }
     return 'revoked';
+  }
+
+  async findActiveDeviceForRevoke(
+    userId: string,
+    deviceId: string,
+  ): Promise<DeviceRemoteRevokeTarget | null> {
+    const device = this.devices.find(
+      (item) => item.id === deviceId && item.userId === userId && item.status === 'ACTIVE',
+    );
+    if (!device) {
+      return null;
+    }
+    return {
+      id: device.id,
+      deviceName: device.deviceName,
+      pushToken: device.pushToken,
+    };
+  }
+
+  async upsertStreamCodeMetadata(input: UpsertStreamCodeInput): Promise<'ok' | 'not_found'> {
+    const device = this.devices.find(
+      (item) =>
+        item.id === input.deviceId && item.userId === input.userId && item.status === 'ACTIVE',
+    );
+    if (!device) {
+      return 'not_found';
+    }
+    device.streamCodeActive = true;
+    device.streamCodeSource = input.source;
+    device.streamCodeHost = input.host;
+    device.streamCodeUsernameMasked = input.usernameMasked;
+    device.streamCodeUpdatedAt = input.now;
+    return 'ok';
+  }
+
+  async clearStreamCodeMetadata(
+    userId: string,
+    deviceId: string,
+    now: Date,
+  ): Promise<'ok' | 'not_found'> {
+    const device = this.devices.find(
+      (item) => item.id === deviceId && item.userId === userId && item.status === 'ACTIVE',
+    );
+    if (!device) {
+      return 'not_found';
+    }
+    device.streamCodeActive = false;
+    device.streamCodeSource = null;
+    device.streamCodeHost = null;
+    device.streamCodeUsernameMasked = null;
+    device.streamCodeUpdatedAt = now;
+    return 'ok';
   }
 
   async enforceDeviceQuota(

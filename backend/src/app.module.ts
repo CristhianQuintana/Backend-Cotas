@@ -44,6 +44,8 @@ import { GetSubscriptionUseCase } from './modules/identity/application/use-cases
 import { RegisterPushTokenUseCase } from './modules/identity/application/use-cases/register-push-token.use-case';
 import { AccountRemindersService } from './modules/identity/application/use-cases/account-reminders.service';
 import { DevicePresenceNotifier } from './modules/identity/application/use-cases/device-presence-notifier';
+import { RevokeDeviceUseCase } from './modules/identity/application/use-cases/revoke-device.use-case';
+import { StreamCodeMetadataUseCase } from './modules/identity/application/use-cases/stream-code-metadata.use-case';
 import {
   GetProfileUseCase,
   ListSessionsUseCase,
@@ -175,6 +177,8 @@ import { TV_QR_REPOSITORY } from './modules/tv-auth/domain/tv-qr.ports';
     AccountRemindersService,
     DevicePresenceNotifier,
     RegisterPushTokenUseCase,
+    RevokeDeviceUseCase,
+    StreamCodeMetadataUseCase,
     ListSessionsUseCase,
     RevokeSessionUseCase,
     BeginMfaEnrollmentUseCase,

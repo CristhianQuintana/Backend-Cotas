@@ -36,14 +36,18 @@ import {
   type DevicePresenceCode,
   type DeviceQuotaView,
   type DeviceRegistrationInput,
+  type DeviceRemoteRevokeTarget,
+  type DeviceStreamCodeView,
   type LineAccess,
   type LineCredentials,
   type LineSnapshotInput,
   type MfaSecretCipher,
   type RecoveryCodeRepository,
   type SessionRepository,
+  type StreamCodeSourceCode,
   type SubscriptionSnapshot,
   type UpdateLocalUserInput,
+  type UpsertStreamCodeInput,
   type UserRepository,
 } from '../../domain/ports/identity.ports';
 
@@ -371,7 +375,15 @@ export class PrismaIdentityStore
       return await this.prisma.$transaction(async (tx) => {
         const updated = await tx.device.updateMany({
           where: { id: deviceId, userId, status: 'ACTIVE' },
-          data: { status: 'REVOKED', revokedAt: now },
+          data: {
+            status: 'REVOKED',
+            revokedAt: now,
+            streamCodeActive: false,
+            streamCodeSource: null,
+            streamCodeHost: null,
+            streamCodeUsernameMasked: null,
+            streamCodeUpdatedAt: now,
+          },
         });
         if (updated.count !== 1) {
           return 'not_found';
@@ -382,6 +394,68 @@ export class PrismaIdentityStore
         });
         return 'revoked';
       });
+    } catch (error) {
+      bubble(error);
+    }
+  }
+
+  async findActiveDeviceForRevoke(
+    userId: string,
+    deviceId: string,
+  ): Promise<DeviceRemoteRevokeTarget | null> {
+    try {
+      const row = await this.prisma.device.findFirst({
+        where: { id: deviceId, userId, status: 'ACTIVE' },
+        select: { id: true, deviceName: true, pushToken: true },
+      });
+      if (!row) {
+        return null;
+      }
+      return {
+        id: row.id,
+        deviceName: row.deviceName,
+        pushToken: row.pushToken,
+      };
+    } catch (error) {
+      bubble(error);
+    }
+  }
+
+  async upsertStreamCodeMetadata(input: UpsertStreamCodeInput): Promise<'ok' | 'not_found'> {
+    try {
+      const updated = await this.prisma.device.updateMany({
+        where: { id: input.deviceId, userId: input.userId, status: 'ACTIVE' },
+        data: {
+          streamCodeActive: true,
+          streamCodeSource: input.source,
+          streamCodeHost: input.host,
+          streamCodeUsernameMasked: input.usernameMasked,
+          streamCodeUpdatedAt: input.now,
+        },
+      });
+      return updated.count === 1 ? 'ok' : 'not_found';
+    } catch (error) {
+      bubble(error);
+    }
+  }
+
+  async clearStreamCodeMetadata(
+    userId: string,
+    deviceId: string,
+    now: Date,
+  ): Promise<'ok' | 'not_found'> {
+    try {
+      const updated = await this.prisma.device.updateMany({
+        where: { id: deviceId, userId, status: 'ACTIVE' },
+        data: {
+          streamCodeActive: false,
+          streamCodeSource: null,
+          streamCodeHost: null,
+          streamCodeUsernameMasked: null,
+          streamCodeUpdatedAt: now,
+        },
+      });
+      return updated.count === 1 ? 'ok' : 'not_found';
     } catch (error) {
       bubble(error);
     }
@@ -521,6 +595,7 @@ export class PrismaIdentityStore
         lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
         createdAt: row.createdAt.toISOString(),
         current: currentDeviceId !== null && row.id === currentDeviceId,
+        streamCode: toStreamCodeView(row),
       }));
       return {
         used: items.length,
@@ -1409,6 +1484,35 @@ async function enforceDeviceQuotaInTx(
     });
   }
   return toRevoke.length;
+}
+
+function toStreamCodeView(row: {
+  streamCodeActive: boolean;
+  streamCodeSource: string | null;
+  streamCodeHost: string | null;
+  streamCodeUsernameMasked: string | null;
+  streamCodeUpdatedAt: Date | null;
+}): DeviceStreamCodeView {
+  if (!row.streamCodeActive) {
+    return {
+      active: false,
+      source: null,
+      host: null,
+      usernameMasked: null,
+      updatedAt: null,
+    };
+  }
+  const source =
+    row.streamCodeSource === 'manual' || row.streamCodeSource === 'qr_transfer'
+      ? (row.streamCodeSource as StreamCodeSourceCode)
+      : null;
+  return {
+    active: true,
+    source,
+    host: row.streamCodeHost,
+    usernameMasked: row.streamCodeUsernameMasked,
+    updatedAt: row.streamCodeUpdatedAt?.toISOString() ?? null,
+  };
 }
 
 function presenceOf(

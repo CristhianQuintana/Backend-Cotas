@@ -56,6 +56,17 @@ export class DevicePresenceNotifier implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /** Avisa al aparato cerrado (TV) para detener player y limpiar Stream Code local. */
+  async notifyDeviceForceLogout(
+    pushToken: string | null | undefined,
+    input: { deviceId: string; deviceName: string | null },
+  ): Promise<void> {
+    if (!pushToken || !this.push) {
+      return;
+    }
+    await this.push.notifyDeviceForceLogout([pushToken], input);
+  }
+
   async scanInactiveDevices(): Promise<void> {
     if (this.scanning || !this.push) {
       return;
