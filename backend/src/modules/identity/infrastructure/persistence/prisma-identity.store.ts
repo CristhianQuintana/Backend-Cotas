@@ -1025,6 +1025,9 @@ export class PrismaIdentityStore
           status: 'PENDING',
           expiresAt: input.expiresAt,
           createdAt: input.now,
+          transferEnabled: input.transferEnabled === true,
+          devicePublicKey: input.devicePublicKey?.trim().slice(0, 512) || null,
+          sealAlg: input.sealAlg?.trim().slice(0, 64) || null,
         },
       });
       return toDeviceLink(row);
@@ -1052,6 +1055,9 @@ export class PrismaIdentityStore
           approverUserId: input.approverUserId,
           deviceId: input.deviceId,
           deviceName: input.deviceName?.trim().slice(0, 80) || undefined,
+          sealedConnectionCiphertext: input.sealedConnectionCiphertext ?? undefined,
+          sealedNonce: input.sealedNonce ?? undefined,
+          sealAlg: input.sealAlg ?? undefined,
         },
       });
       if (updated.count !== 1) {
@@ -1097,6 +1103,22 @@ export class PrismaIdentityStore
       bubble(error);
     }
   }
+
+  async markSealedDelivered(id: string, now: Date): Promise<DeviceLinkChallengeRecord | null> {
+    try {
+      const updated = await this.prisma.deviceLinkChallenge.updateMany({
+        where: { id, sealedDeliveredAt: null },
+        data: { sealedDeliveredAt: now },
+      });
+      if (updated.count !== 1) {
+        return null;
+      }
+      const row = await this.prisma.deviceLinkChallenge.findUnique({ where: { id } });
+      return row ? toDeviceLink(row) : null;
+    } catch (error) {
+      bubble(error);
+    }
+  }
 }
 
 function toDeviceLink(row: {
@@ -1113,6 +1135,12 @@ function toDeviceLink(row: {
   approverUserId: string | null;
   deviceId: string | null;
   createdAt: Date;
+  transferEnabled: boolean;
+  devicePublicKey: string | null;
+  sealAlg: string | null;
+  sealedConnectionCiphertext: string | null;
+  sealedNonce: string | null;
+  sealedDeliveredAt: Date | null;
 }): DeviceLinkChallengeRecord {
   return {
     id: row.id,
@@ -1128,6 +1156,12 @@ function toDeviceLink(row: {
     approverUserId: row.approverUserId,
     deviceId: row.deviceId,
     createdAt: row.createdAt,
+    transferEnabled: row.transferEnabled,
+    devicePublicKey: row.devicePublicKey,
+    sealAlg: row.sealAlg,
+    sealedConnectionCiphertext: row.sealedConnectionCiphertext,
+    sealedNonce: row.sealedNonce,
+    sealedDeliveredAt: row.sealedDeliveredAt,
   };
 }
 

@@ -32,6 +32,16 @@ const LINK_TTL_SECONDS = 120;
 const POLL_INTERVAL_MS = 1_000;
 const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const CODE_LENGTH = 8;
+/** Algoritmo de sobre documentado para las apps. */
+export const DEVICE_LINK_SEAL_ALG = 'x25519-sealbox-v1';
+/** Ventana corta para reentregar el sobre si el TV reintenta el poll tras un fallo de red. */
+const SEALED_RETRY_WINDOW_MS = 120_000;
+
+export type SealedConnectionPayload = {
+  ciphertext: string;
+  nonce: string;
+  alg: string;
+};
 
 export type CreateDeviceLinkResult = {
   linkCode: string;
@@ -39,13 +49,15 @@ export type CreateDeviceLinkResult = {
   expiresIn: number;
   pollIntervalMs: number;
   deviceId: string;
+  transferStreamCode: boolean;
+  sealAlg: string | null;
 };
 
 export type PollDeviceLinkResult =
   | { status: 'pending'; expiresIn: number }
   | { status: 'expired' }
   | { status: 'denied' }
-  | { status: 'consumed' }
+  | { status: 'consumed'; sealedConnection?: SealedConnectionPayload }
   | {
       status: 'approved';
       accessToken: string;
@@ -53,6 +65,7 @@ export type PollDeviceLinkResult =
       expiresIn: number;
       tokenType: 'Bearer';
       device: { id: string; deviceName: string | null; platform: DevicePlatformCode };
+      sealedConnection?: SealedConnectionPayload;
     };
 
 export type ApproveDeviceLinkResult = {
@@ -65,6 +78,7 @@ export type ApproveDeviceLinkResult = {
   };
   used: number;
   limit: number | null;
+  transferStreamCode: boolean;
 };
 
 @Injectable()
@@ -84,8 +98,19 @@ export class DeviceLinkUseCase {
     deviceId: string;
     platform?: string;
     deviceName?: string;
+    transferStreamCode?: boolean;
+    devicePublicKey?: string;
   }): Promise<CreateDeviceLinkResult> {
     const clientDeviceId = input.deviceId.trim();
+    const transferEnabled = input.transferStreamCode === true;
+    const devicePublicKey = input.devicePublicKey?.trim() || null;
+    if (transferEnabled && !devicePublicKey) {
+      throw new DomainError(
+        ErrorCodes.deviceLinkPublicKeyRequired,
+        400,
+        PublicMessages.deviceLinkPublicKeyRequired,
+      );
+    }
     const now = this.clock.now();
     const linkCode = generateLinkCode();
     const expiresAt = new Date(now.getTime() + LINK_TTL_SECONDS * 1000);
@@ -97,19 +122,28 @@ export class DeviceLinkUseCase {
       deviceName: input.deviceName ?? null,
       expiresAt,
       now,
+      transferEnabled,
+      devicePublicKey: transferEnabled ? devicePublicKey : null,
+      sealAlg: transferEnabled ? DEVICE_LINK_SEAL_ALG : null,
     });
     return {
       linkCode,
-      qrPayload: buildQrPayload(linkCode),
+      qrPayload: buildQrPayload(linkCode, transferEnabled, devicePublicKey),
       expiresIn: LINK_TTL_SECONDS,
       pollIntervalMs: POLL_INTERVAL_MS,
       deviceId: clientDeviceId,
+      transferStreamCode: transferEnabled,
+      sealAlg: transferEnabled ? DEVICE_LINK_SEAL_ALG : null,
     };
   }
 
   async approve(
     user: AuthenticatedUser,
-    input: { linkCode: string; deviceName?: string },
+    input: {
+      linkCode: string;
+      deviceName?: string;
+      sealedConnection?: SealedConnectionPayload;
+    },
     meta: RequestMeta,
   ): Promise<ApproveDeviceLinkResult> {
     const now = this.clock.now();
@@ -129,6 +163,33 @@ export class DeviceLinkUseCase {
     }
     if (challenge.status !== 'PENDING') {
       throw new DomainError(ErrorCodes.deviceLinkInvalid, 409, PublicMessages.deviceLinkInvalid);
+    }
+
+    let sealedCiphertext: string | null = null;
+    let sealedNonce: string | null = null;
+    let sealAlg: string | null = challenge.sealAlg;
+    if (challenge.transferEnabled) {
+      const sealed = input.sealedConnection;
+      if (!sealed?.ciphertext?.trim() || !sealed.nonce?.trim() || !sealed.alg?.trim()) {
+        throw new DomainError(
+          ErrorCodes.deviceLinkSealRequired,
+          400,
+          PublicMessages.deviceLinkSealRequired,
+        );
+      }
+      const alg = sealed.alg.trim().toLowerCase();
+      if (alg !== DEVICE_LINK_SEAL_ALG) {
+        throw new DomainError(ErrorCodes.validation, 400, PublicMessages.validation, [
+          { field: 'sealedConnection.alg', rules: [`expected:${DEVICE_LINK_SEAL_ALG}`] },
+        ]);
+      }
+      sealedCiphertext = sealed.ciphertext.trim();
+      sealedNonce = sealed.nonce.trim();
+      sealAlg = DEVICE_LINK_SEAL_ALG;
+    } else if (input.sealedConnection) {
+      // Clientes antiguos: ignorar sobre si el reto no pidió transferencia.
+      sealedCiphertext = null;
+      sealedNonce = null;
     }
 
     const snapshot = await this.lines.getSubscriptionSnapshot(user.id);
@@ -157,6 +218,9 @@ export class DeviceLinkUseCase {
         deviceId,
         deviceName,
         now,
+        sealedConnectionCiphertext: sealedCiphertext,
+        sealedNonce,
+        sealAlg,
       });
     } catch (error) {
       await this.lines.revokeDevice(deviceId, user.id, now);
@@ -169,7 +233,11 @@ export class DeviceLinkUseCase {
       actorUserId: user.id,
       correlationId: meta.correlationId,
       ipAddress: meta.ipAddress,
-      metadata: { deviceId, linkId: challenge.id },
+      metadata: {
+        deviceId,
+        linkId: challenge.id,
+        transferStreamCode: challenge.transferEnabled,
+      },
     });
 
     const devices = await this.lines.listDevices(user.id, user.deviceId);
@@ -184,6 +252,7 @@ export class DeviceLinkUseCase {
       },
       used: devices.used,
       limit: devices.limit,
+      transferStreamCode: challenge.transferEnabled,
     };
   }
 
@@ -217,6 +286,24 @@ export class DeviceLinkUseCase {
       return { status: 'denied' };
     }
     if (challenge.status === 'CONSUMED') {
+      // Reintento corto del sobre si el TV perdió la respuesta anterior (sin reemitir tokens).
+      if (
+        challenge.transferEnabled &&
+        challenge.sealedConnectionCiphertext &&
+        challenge.sealedNonce &&
+        challenge.sealAlg &&
+        challenge.sealedDeliveredAt &&
+        now.getTime() - challenge.sealedDeliveredAt.getTime() <= SEALED_RETRY_WINDOW_MS
+      ) {
+        return {
+          status: 'consumed',
+          sealedConnection: {
+            ciphertext: challenge.sealedConnectionCiphertext,
+            nonce: challenge.sealedNonce,
+            alg: challenge.sealAlg,
+          },
+        };
+      }
       return { status: 'consumed' };
     }
     if (challenge.status !== 'APPROVED' || !challenge.approverUserId || !challenge.deviceId) {
@@ -259,11 +346,33 @@ export class DeviceLinkUseCase {
         actorUserId: user.id,
         correlationId: meta.correlationId,
         ipAddress: meta.ipAddress,
-        metadata: { deviceId: challenge.deviceId, linkId: challenge.id },
+        metadata: {
+          deviceId: challenge.deviceId,
+          linkId: challenge.id,
+          transferStreamCode: challenge.transferEnabled,
+        },
       },
       { deviceId: challenge.deviceId },
     );
     await this.users.touchLastLogin(user.id, now);
+
+    let sealedConnection: SealedConnectionPayload | undefined;
+    if (
+      challenge.transferEnabled &&
+      challenge.sealedConnectionCiphertext &&
+      challenge.sealedNonce &&
+      challenge.sealAlg
+    ) {
+      await this.links.markSealedDelivered(challenge.id, now);
+      sealedConnection = {
+        ciphertext: challenge.sealedConnectionCiphertext,
+        nonce: challenge.sealedNonce,
+        alg: challenge.sealAlg,
+      };
+    } else if (challenge.transferEnabled) {
+      // Reto de transferencia aprobado sin sobre (no debería ocurrir tras validación).
+      throw new DomainError(ErrorCodes.noActiveConnection, 409, PublicMessages.noActiveConnection);
+    }
 
     return {
       status: 'approved',
@@ -276,6 +385,7 @@ export class DeviceLinkUseCase {
         deviceName: challenge.deviceName,
         platform: challenge.platform,
       },
+      ...(sealedConnection ? { sealedConnection } : {}),
     };
   }
 }
@@ -296,8 +406,19 @@ function generateLinkCode(): string {
   return out;
 }
 
-function buildQrPayload(linkCode: string): string {
-  return `cotas://device-link?code=${encodeURIComponent(linkCode)}`;
+function buildQrPayload(
+  linkCode: string,
+  transferStreamCode: boolean,
+  devicePublicKey: string | null,
+): string {
+  const base = `cotas://device-link?code=${encodeURIComponent(linkCode)}`;
+  if (!transferStreamCode) {
+    return base;
+  }
+  const withFlag = `${base}&transfer=1`;
+  return devicePublicKey
+    ? `${withFlag}&pk=${encodeURIComponent(devicePublicKey)}`
+    : withFlag;
 }
 
 function mapPlatform(value: string | undefined): DevicePlatformCode {

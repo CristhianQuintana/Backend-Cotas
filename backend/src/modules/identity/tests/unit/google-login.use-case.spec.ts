@@ -11,7 +11,6 @@ import { LoginUseCase } from '../../application/use-cases/login.use-case';
 import type { PasswordHasher, TokenService } from '../../domain/ports/identity.ports';
 import type { VerifiedGoogleIdentity } from '../../infrastructure/google/google-id-token.verifier';
 import { InMemoryIdentity, addUser } from '../../../../../test/fakes/in-memory-identity';
-import { FakeXui } from '../../../../../test/fakes/fake-xui';
 
 const meta = {
   correlationId: '22222222-2222-4222-8222-222222222222',
@@ -70,7 +69,6 @@ describe('Google Sign-In y registro email', () => {
 
   function setup(verifyImpl?: (idToken: string) => Promise<VerifiedGoogleIdentity>) {
     const identity = new InMemoryIdentity();
-    const xui = new FakeXui();
     const login = new LoginUseCase(
       identity,
       identity,
@@ -79,7 +77,6 @@ describe('Google Sign-In y registro email', () => {
       identity,
       config,
       clock,
-      xui,
       identity,
       mfa,
       cipher,

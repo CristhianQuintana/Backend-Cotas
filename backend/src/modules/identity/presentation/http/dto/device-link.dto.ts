@@ -1,5 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, Length, Matches } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsOptional,
+  IsString,
+  Length,
+  Matches,
+  ValidateNested,
+} from 'class-validator';
 
 export class CreateDeviceLinkSessionDto {
   @ApiProperty({
@@ -23,6 +31,50 @@ export class CreateDeviceLinkSessionDto {
   @IsString()
   @Length(1, 80)
   deviceName?: string;
+
+  @ApiPropertyOptional({
+    description: 'Si true, el flujo incluye transferencia sellada de Stream Code.',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  transferStreamCode?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Clave pública del TV en base64url (raw X25519 32 bytes o SPKI). Obligatoria si transferStreamCode=true.',
+    example: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(32, 512)
+  @Matches(/^[A-Za-z0-9_-]+$/u)
+  devicePublicKey?: string;
+}
+
+export class SealedConnectionDto {
+  @ApiProperty({
+    description: 'Ciphertext del sobre (base64url). Nunca URL/user/pass en claro.',
+  })
+  @IsString()
+  @Length(16, 8192)
+  @Matches(/^[A-Za-z0-9_-]+$/u)
+  ciphertext!: string;
+
+  @ApiProperty({ description: 'Nonce del sobre (base64url).' })
+  @IsString()
+  @Length(8, 128)
+  @Matches(/^[A-Za-z0-9_-]+$/u)
+  nonce!: string;
+
+  @ApiProperty({
+    description: 'Algoritmo del sobre.',
+    example: 'x25519-sealbox-v1',
+  })
+  @IsString()
+  @Length(3, 64)
+  @Matches(/^[a-z0-9-]+$/iu)
+  alg!: string;
 }
 
 export class ApproveDeviceLinkDto {
@@ -40,6 +92,16 @@ export class ApproveDeviceLinkDto {
   @IsString()
   @Length(1, 80)
   deviceName?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Sobre cifrado para la clave pública del TV. Obligatorio si el reto pidió transferStreamCode.',
+    type: SealedConnectionDto,
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SealedConnectionDto)
+  sealedConnection?: SealedConnectionDto;
 }
 
 export class PollDeviceLinkQueryDto {

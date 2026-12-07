@@ -33,6 +33,9 @@ export const ErrorCodes = {
   deviceLinkInvalid: 'DEVICE_LINK_INVALID',
   deviceLinkExpired: 'DEVICE_LINK_EXPIRED',
   deviceLinkConsumed: 'DEVICE_LINK_CONSUMED',
+  deviceLinkSealRequired: 'DEVICE_LINK_SEAL_REQUIRED',
+  deviceLinkPublicKeyRequired: 'DEVICE_LINK_PUBLIC_KEY_REQUIRED',
+  noActiveConnection: 'NO_ACTIVE_CONNECTION',
   googleTokenInvalid: 'GOOGLE_TOKEN_INVALID',
   googleEmailUnverified: 'GOOGLE_EMAIL_UNVERIFIED',
   accountLinkRequired: 'ACCOUNT_LINK_REQUIRED',
@@ -73,6 +76,12 @@ export const PublicMessages = {
   deviceLinkInvalid: 'El código QR no es válido o ya no está pendiente.',
   deviceLinkExpired: 'El código QR expiró. Genere uno nuevo en el televisor.',
   deviceLinkConsumed: 'El código QR ya fue utilizado.',
+  deviceLinkSealRequired:
+    'Este código QR requiere la conexión Stream Code sellada para el televisor.',
+  deviceLinkPublicKeyRequired:
+    'Para transferir Stream Code el televisor debe enviar su clave pública.',
+  noActiveConnection:
+    'No hay una conexión Stream Code activa en el móvil para transferir al televisor.',
   googleTokenInvalid: 'El inicio de sesión con Google no es válido.',
   googleEmailUnverified: 'El correo de Google no está verificado.',
   accountLinkRequired:

@@ -385,6 +385,16 @@ model DeviceLinkChallenge {
   /// Fila devices creada/reclamada al aprobar.
   deviceId               String?          @map("device_id") @db.Uuid
   createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Si true, el móvil debe adjuntar sealedConnection al aprobar (Stream Code → TV).
+  transferEnabled        Boolean          @default(false) @map("transfer_enabled")
+  /// Clave pública del TV (base64url; raw X25519 32 bytes o SPKI). Solo pública.
+  devicePublicKey        String?          @map("device_public_key") @db.VarChar(512)
+  /// Algoritmo del sobre, p. ej. x25519-sealbox-v1.
+  sealAlg                String?          @map("seal_alg") @db.VarChar(64)
+  /// Ciphertext del sobre (base64url). El backend no descifra.
+  sealedConnectionCiphertext String?      @map("sealed_connection_ciphertext") @db.Text
+  sealedNonce            String?          @map("sealed_nonce") @db.VarChar(128)
+  sealedDeliveredAt      DateTime?        @map("sealed_delivered_at") @db.Timestamptz(3)
 
   approver User? @relation("DeviceLinkApprover", fields: [approverUserId], references: [id], onDelete: SetNull)
 

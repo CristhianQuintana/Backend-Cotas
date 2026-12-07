@@ -101,6 +101,12 @@ export interface DeviceLinkChallengeRecord {
   approverUserId: string | null;
   deviceId: string | null;
   createdAt: Date;
+  transferEnabled: boolean;
+  devicePublicKey: string | null;
+  sealAlg: string | null;
+  sealedConnectionCiphertext: string | null;
+  sealedNonce: string | null;
+  sealedDeliveredAt: Date | null;
 }
 
 export interface CreateDeviceLinkChallengeInput {
@@ -111,6 +117,9 @@ export interface CreateDeviceLinkChallengeInput {
   deviceName?: string | null;
   expiresAt: Date;
   now: Date;
+  transferEnabled?: boolean;
+  devicePublicKey?: string | null;
+  sealAlg?: string | null;
 }
 
 export interface ApproveDeviceLinkChallengeInput {
@@ -119,6 +128,9 @@ export interface ApproveDeviceLinkChallengeInput {
   deviceId: string;
   deviceName?: string | null;
   now: Date;
+  sealedConnectionCiphertext?: string | null;
+  sealedNonce?: string | null;
+  sealAlg?: string | null;
 }
 
 export const DEVICE_LINK_REPOSITORY = Symbol('DEVICE_LINK_REPOSITORY');
@@ -129,6 +141,8 @@ export interface DeviceLinkRepository {
   markApproved(input: ApproveDeviceLinkChallengeInput): Promise<DeviceLinkChallengeRecord>;
   markConsumed(id: string, now: Date): Promise<DeviceLinkChallengeRecord | null>;
   markExpiredIfNeeded(id: string, now: Date): Promise<DeviceLinkChallengeRecord | null>;
+  /** Marca entrega del sobre (compare-and-set). Devuelve la fila actualizada o null si ya estaba entregado. */
+  markSealedDelivered(id: string, now: Date): Promise<DeviceLinkChallengeRecord | null>;
 }
 
 export type DevicePresenceCode = 'online' | 'inactive';

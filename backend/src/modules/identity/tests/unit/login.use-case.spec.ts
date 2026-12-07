@@ -6,7 +6,6 @@ import { LoginUseCase } from '../../application/use-cases/login.use-case';
 import { RefreshSessionUseCase } from '../../application/use-cases/refresh-session.use-case';
 import type { TokenService, PasswordHasher } from '../../domain/ports/identity.ports';
 import { InMemoryIdentity, addUser } from '../../../../../test/fakes/in-memory-identity';
-import { FakeXui } from '../../../../../test/fakes/fake-xui';
 
 const meta = {
   correlationId: '11111111-1111-4111-8111-111111111111',
@@ -17,6 +16,7 @@ const meta = {
 const deviceA = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
 const deviceB = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
 const deviceC = '550e8400-e29b-41d4-a716-446655440000';
+const password = 'correct-horse-battery';
 
 describe('identidad', () => {
   const clock: Clock = { now: () => new Date('2026-10-19T15:00:00.000Z') };
@@ -43,11 +43,11 @@ describe('identidad', () => {
     hashToken: (token) => `hashed:${token}`,
   };
   const passwords: PasswordHasher = {
-    async hash(password) {
-      return `hash:${password}`;
+    async hash(value) {
+      return `hash:${value}`;
     },
-    async verify(password, passwordHash) {
-      return passwordHash === `hash:${password}`;
+    async verify(value, passwordHash) {
+      return passwordHash === `hash:${value}`;
     },
     async dummyHash() {
       return 'dummy';
@@ -65,7 +65,6 @@ describe('identidad', () => {
 
   function setup() {
     const identity = new InMemoryIdentity();
-    const xui = new FakeXui();
     const login = new LoginUseCase(
       identity,
       identity,
@@ -74,25 +73,22 @@ describe('identidad', () => {
       identity,
       config,
       clock,
-      xui,
       identity,
       mfa,
       cipher,
       identity,
     );
     const refresh = new RefreshSessionUseCase(identity, identity, tokens, identity, config, clock);
-    return { identity, login, refresh, xui };
+    return { identity, login, refresh };
   }
 
-  it('autentica un cliente de XUI y rechaza con el mismo mensaje a línea inexistente, clave incorrecta y cuenta bloqueada', async () => {
-    const { identity, login, xui } = setup();
-    xui.lines.set('viewer.demo', 'correct-horse-battery');
-    xui.lines.set('disabled.demo', 'correct-horse-battery');
-    xui.lines.set('linea.nueva', 'correct-horse-battery');
+  it('autentica cliente local y rechaza línea XUI / clave incorrecta / bloqueado con el mismo mensaje', async () => {
+    const { identity, login } = setup();
     addUser(identity, {
       username: 'viewer.demo',
       role: 'CUSTOMER',
       status: 'ACTIVE',
+      passwordHash: `hash:${password}`,
       mfaEnabled: false,
       mfaSecretCiphertext: null,
     });
@@ -100,13 +96,14 @@ describe('identidad', () => {
       username: 'disabled.demo',
       role: 'CUSTOMER',
       status: 'DISABLED',
+      passwordHash: `hash:${password}`,
       mfaEnabled: false,
       mfaSecretCiphertext: null,
     });
 
     const result = await login.execute({
       username: 'viewer.demo',
-      password: 'correct-horse-battery',
+      password,
       deviceId: deviceA,
       platform: 'android',
       meta,
@@ -116,7 +113,7 @@ describe('identidad', () => {
     await expect(
       login.execute({
         username: 'missing.demo',
-        password: 'correct-horse-battery',
+        password,
         deviceId: deviceA,
         meta,
       }),
@@ -132,53 +129,68 @@ describe('identidad', () => {
     await expect(
       login.execute({
         username: 'disabled.demo',
-        password: 'correct-horse-battery',
+        password,
         deviceId: deviceA,
         meta,
       }),
     ).rejects.toThrow(PublicMessages.invalidCredentials);
 
-    const created = await login.execute({
-      username: 'linea.nueva',
-      password: 'correct-horse-battery',
-      deviceId: deviceB,
-      platform: 'tv',
-      meta,
-    });
-    expect(created.type).toBe('authenticated');
-    expect(identity.users.find((user) => user.username === 'linea.nueva')?.role).toBe('CUSTOMER');
+    // Sin hash local: ya no hay auto-provisioning vía XUI.
+    await expect(
+      login.execute({
+        username: 'linea.nueva',
+        password,
+        deviceId: deviceB,
+        platform: 'tv',
+        meta,
+      }),
+    ).rejects.toThrow(PublicMessages.invalidCredentials);
+    expect(identity.users.find((user) => user.username === 'linea.nueva')).toBeUndefined();
   });
 
-  it('acepta login IPTV sin deviceId (compat) y desplaza un aparato nuevo si el cupo está lleno', async () => {
-    const { identity, login, xui } = setup();
-    xui.line.maxConnections = 2;
-    xui.lines.set('viewer.demo', 'correct-horse-battery');
+  it('acepta login local sin deviceId (compat) y desplaza un aparato nuevo si el cupo está lleno', async () => {
+    const tightConfig = { ...config, deviceLimitFailsafe: 2 } as AppConfig;
+    const identity = new InMemoryIdentity();
+    const login = new LoginUseCase(
+      identity,
+      identity,
+      tokens,
+      passwords,
+      identity,
+      tightConfig,
+      clock,
+      identity,
+      mfa,
+      cipher,
+      identity,
+    );
     addUser(identity, {
       username: 'viewer.demo',
       role: 'CUSTOMER',
       status: 'ACTIVE',
+      passwordHash: `hash:${password}`,
       mfaEnabled: false,
       mfaSecretCiphertext: null,
     });
 
     const legacy = await login.execute({
       username: 'viewer.demo',
-      password: 'correct-horse-battery',
+      password,
       meta,
     });
     expect(legacy.type).toBe('authenticated');
 
     await login.execute({
       username: 'viewer.demo',
-      password: 'correct-horse-battery',
+      password,
       deviceId: deviceB,
       platform: 'tv',
       meta,
     });
-    // 3.er aparato: se conservan los más antiguos; el más nuevo previo cede el hueco.
+    // 3.er aparato: se conservan los más antiguos; el cupo failsafe=2 desplaza.
     const third = await login.execute({
       username: 'viewer.demo',
-      password: 'correct-horse-battery',
+      password,
       deviceId: deviceC,
       platform: 'ios',
       meta,
@@ -186,10 +198,9 @@ describe('identidad', () => {
     expect(third.type).toBe('authenticated');
     expect(identity.devices.filter((d) => d.status === 'ACTIVE')).toHaveLength(2);
 
-    // Re-login del aparato antiguo (deviceB) no consume un slot extra.
     const again = await login.execute({
       username: 'viewer.demo',
-      password: 'correct-horse-battery',
+      password,
       deviceId: deviceB,
       platform: 'tv',
       meta,
@@ -198,106 +209,88 @@ describe('identidad', () => {
     expect(identity.devices.filter((d) => d.status === 'ACTIVE')).toHaveLength(2);
   });
 
-  it('si baja maxConnections, se conservan los dispositivos más antiguos', async () => {
-    const { identity, login, xui } = setup();
-    xui.line.maxConnections = 3;
-    xui.lines.set('viewer.demo', 'correct-horse-battery');
+  it('con cupo failsafe=1 conserva el dispositivo más antiguo al re-login', async () => {
+    const tightConfig = { ...config, deviceLimitFailsafe: 1 } as AppConfig;
+    const identity = new InMemoryIdentity();
+    const login = new LoginUseCase(
+      identity,
+      identity,
+      tokens,
+      passwords,
+      identity,
+      tightConfig,
+      clock,
+      identity,
+      mfa,
+      cipher,
+      identity,
+    );
     addUser(identity, {
       username: 'viewer.demo',
       role: 'CUSTOMER',
       status: 'ACTIVE',
+      passwordHash: `hash:${password}`,
       mfaEnabled: false,
       mfaSecretCiphertext: null,
     });
 
-    // Intervalos cortos: las sesiones siguen vivas (refresh TTL de prueba = 1 h).
     const t0 = new Date('2026-10-19T12:00:00.000Z');
     const t1 = new Date('2026-10-19T12:10:00.000Z');
-    const t2 = new Date('2026-10-19T12:20:00.000Z');
     clock.now = () => t0;
     await login.execute({
       username: 'viewer.demo',
-      password: 'correct-horse-battery',
+      password,
       deviceId: deviceA,
       meta,
     });
     clock.now = () => t1;
     await login.execute({
       username: 'viewer.demo',
-      password: 'correct-horse-battery',
+      password,
       deviceId: deviceB,
-      meta,
-    });
-    clock.now = () => t2;
-    await login.execute({
-      username: 'viewer.demo',
-      password: 'correct-horse-battery',
-      deviceId: deviceC,
-      meta,
-    });
-    expect(identity.devices.filter((d) => d.status === 'ACTIVE')).toHaveLength(3);
-
-    xui.line.maxConnections = 1;
-    clock.now = () => new Date('2026-10-19T12:30:00.000Z');
-    // El más antiguo (A) puede entrar; el más nuevo (C) recibe DEVICE_LIMIT.
-    await login.execute({
-      username: 'viewer.demo',
-      password: 'correct-horse-battery',
-      deviceId: deviceA,
       meta,
     });
     const active = identity.devices.filter((d) => d.status === 'ACTIVE');
     expect(active).toHaveLength(1);
     expect(active[0]?.deviceIdentifierHash).toBe(
-      createHash('sha256').update(deviceA).digest('hex'),
+      createHash('sha256').update(deviceB).digest('hex'),
     );
-
-    await expect(
-      login.execute({
-        username: 'viewer.demo',
-        password: 'correct-horse-battery',
-        deviceId: deviceC,
-        meta,
-      }),
-    ).rejects.toThrow(PublicMessages.deviceLimit);
   });
 
   it('libera slots fantasma (ACTIVE sin sesión viva) para permitir login en TV', async () => {
-    const { identity, login, xui } = setup();
-    xui.line.maxConnections = 3;
-    xui.lines.set('viewer.demo', 'correct-horse-battery');
+    const { identity, login } = setup();
     addUser(identity, {
       username: 'viewer.demo',
       role: 'CUSTOMER',
       status: 'ACTIVE',
+      passwordHash: `hash:${password}`,
       mfaEnabled: false,
       mfaSecretCiphertext: null,
     });
 
     await login.execute({
       username: 'viewer.demo',
-      password: 'correct-horse-battery',
+      password,
       deviceId: deviceA,
       platform: 'android',
       meta,
     });
     await login.execute({
       username: 'viewer.demo',
-      password: 'correct-horse-battery',
+      password,
       deviceId: deviceB,
       platform: 'ios',
       meta,
     });
     await login.execute({
       username: 'viewer.demo',
-      password: 'correct-horse-battery',
+      password,
       deviceId: deviceC,
       platform: 'tv',
       meta,
     });
     expect(identity.devices.filter((d) => d.status === 'ACTIVE')).toHaveLength(3);
 
-    // Simula logout/expiración: sesiones cerradas pero devices quedan ACTIVE (bug histórico).
     const now = new Date('2026-11-05T18:00:00.000Z');
     clock.now = () => now;
     for (const session of identity.sessions) {
@@ -308,7 +301,7 @@ describe('identidad', () => {
 
     const tv = await login.execute({
       username: 'viewer.demo',
-      password: 'correct-horse-battery',
+      password,
       deviceId: 'tv-living-stable-001',
       platform: 'tv',
       deviceName: 'Living TV',
@@ -319,8 +312,7 @@ describe('identidad', () => {
   });
 
   it('exige enrollment MFA al personal sin segundo factor activado', async () => {
-    const { identity, login, xui } = setup();
-    xui.lines.set('operador', 'should-not-use-xui');
+    const { identity, login } = setup();
     addUser(identity, {
       username: 'operador',
       role: 'OPERATOR',
@@ -365,9 +357,8 @@ describe('identidad', () => {
     expect(session.type).toBe('authenticated');
   });
 
-  it('no usa XUI para operadores y rota el refresh token de clientes', async () => {
-    const { identity, login, refresh, xui } = setup();
-    xui.lines.set('viewer.demo', 'correct-horse-battery');
+  it('no acepta operadores sin hash y rota el refresh token de clientes locales', async () => {
+    const { identity, login, refresh } = setup();
     addUser(identity, {
       username: 'operador',
       role: 'OPERATOR',
@@ -384,12 +375,13 @@ describe('identidad', () => {
       username: 'viewer.demo',
       role: 'CUSTOMER',
       status: 'ACTIVE',
+      passwordHash: `hash:${password}`,
       mfaEnabled: false,
       mfaSecretCiphertext: null,
     });
     const session = await login.execute({
       username: 'viewer.demo',
-      password: 'correct-horse-battery',
+      password,
       deviceId: deviceA,
       meta,
     });

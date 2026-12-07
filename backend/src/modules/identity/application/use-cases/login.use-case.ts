@@ -5,19 +5,12 @@ import {
   ErrorCodes,
   PublicMessages,
 } from '../../../../common/exceptions/domain-error';
-import {
-  DEFAULT_TRUSTED_PROXY_CIDRS,
-  isAddressInCidrs,
-  resolveClientAddress,
-} from '../../../../common/network/allowed-network';
 import { CLOCK, type Clock } from '../../../../common/utils/clock';
 import { newId } from '../../../../common/utils/ids';
 import { APP_CONFIG, type AppConfig } from '../../../../config/app-config';
 import { AUDIT_REPOSITORY, type AuditRepository } from '../../../audit/domain/audit-repository';
 import { isStaffRole, type UserRecord } from '../../domain/models/authenticated-user';
 import type { SessionRecord } from '../../domain/models/session';
-import { resolveDeviceLimit } from '../../domain/device-limit.policy';
-import { XUI_CLIENT, type XuiClient } from '../../../integrations/xui/domain/models';
 import {
   LINE_ACCESS,
   MFA_CIPHER,
@@ -63,6 +56,10 @@ export type LoginResult =
       expiresIn: number;
     };
 
+/**
+ * Login de cuenta COTAS: correo (@) o username local (staff/cliente con hash).
+ * LOGIN COTAS por línea XUI fue retirado; Stream Code es cliente → proveedor.
+ */
 @Injectable()
 export class LoginUseCase {
   constructor(
@@ -73,7 +70,6 @@ export class LoginUseCase {
     @Inject(AUDIT_REPOSITORY) private readonly audit: AuditRepository,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(CLOCK) private readonly clock: Clock,
-    @Inject(XUI_CLIENT) private readonly xui: XuiClient,
     @Inject(LINE_ACCESS) private readonly lines: LineAccess,
     @Inject(MFA_SERVICE) private readonly mfa: MfaService,
     @Inject(MFA_CIPHER) private readonly cipher: MfaSecretCipher,
@@ -96,13 +92,9 @@ export class LoginUseCase {
       await this.failLogin(command.meta, null, 'staff_without_password');
     }
 
-    // Correo sin hash local: no enumerar; no intentar XUI con email.
-    if (looksLikeEmail) {
-      await this.passwords.verify(command.password, await this.passwords.dummyHash());
-      await this.failLogin(command.meta, null, 'email_unknown');
-    }
-
-    return this.loginCustomerLine(username, command);
+    // Sin identidad local utilizable: no enumerar; no hay fallback a línea XUI.
+    await this.passwords.verify(command.password, await this.passwords.dummyHash());
+    return this.failLogin(command.meta, null, looksLikeEmail ? 'email_unknown' : 'line_retired');
   }
 
   private async loginLocal(user: UserRecord, command: LoginCommand): Promise<LoginResult> {
@@ -194,117 +186,10 @@ export class LoginUseCase {
     }
   }
 
-  private async loginCustomerLine(username: string, command: LoginCommand): Promise<LoginResult> {
-    const demoUser = this.isDemoUsername(username);
-    if (demoUser) {
-      // Fuera o dentro de la red corporativa: la cuenta demo siempre puede intentar login.
-      if (
-        this.config.demoLoginPassword !== null &&
-        command.password !== this.config.demoLoginPassword
-      ) {
-        await this.failLogin(command.meta, null, 'demo_password');
-      }
-    } else {
-      await this.assertCorporateNetwork(command.meta);
-    }
-    const line = await this.xui.authenticate({ username, password: command.password });
-    if (!line.authenticated) {
-      await this.failLogin(command.meta, null, demoUser ? 'demo_line' : 'line');
-    }
-
-    const maxDevices = resolveDeviceLimit(line.maxConnections, this.config.deviceLimitFailsafe);
-
-    const accepted = await this.lines.acceptLine({
-      username,
-      password: command.password,
-      now: this.clock.now(),
-      snapshot: {
-        displayName: line.displayName ?? username,
-        expiresAt: line.expiresAt,
-        maxConnections: maxDevices,
-        activeConnections: line.activeConnections,
-        status: line.status,
-      },
-    });
-    if (!accepted.ok) {
-      return this.failLogin(command.meta, null, 'blocked');
-    }
-    if (isStaffRole(accepted.user.role)) {
-      return this.failLogin(command.meta, accepted.user.id, 'staff_via_xui');
-    }
-
-    const clientDeviceId =
-      command.deviceId?.trim() || fingerprintFromUserAgent(command.meta.userAgent);
-
-    const deviceId = await this.lines.claimDeviceSlot({
-      userId: accepted.user.id,
-      clientDeviceId,
-      platform: mapPlatform(command.platform, command.meta.userAgent),
-      deviceName: command.deviceName ?? null,
-      maxDevices,
-      now: this.clock.now(),
-    });
-
-    return this.issueSession(accepted.user, command.meta, deviceId, demoUser);
-  }
-
-  /** Username de la línea demo (`DEMO_LOGIN_ENABLED` + `DEMO_LOGIN_USERNAME`). */
-  private isDemoUsername(username: string): boolean {
-    return (
-      this.config.demoLoginEnabled === true &&
-      !!this.config.demoLoginUsername &&
-      username === this.config.demoLoginUsername
-    );
-  }
-
-  /**
-   * Restricción exclusiva de LOGIN COTAS (línea XUI): solo peers TCP dentro de los CIDR
-   * corporativos. Se evalúa antes de llamar a XUI. Vacío = sin restricción.
-   * La cuenta demo (`DEMO_LOGIN_*`) omite esta comprobación.
-   * Usa el peer del socket, no `X-Forwarded-For`: el tráfico público (Nginx/Docker) llega
-   * desde loopback o el gateway del contenedor y queda fuera del rango corporativo.
-   */
-  private async assertCorporateNetwork(meta: RequestMeta): Promise<void> {
-    const cidrs = this.config.loginCotasAllowedCidrs ?? [];
-    if (cidrs.length === 0) {
-      return;
-    }
-    const client = resolveClientAddress({
-      peerAddress: meta.peerAddress,
-      forwardedFor: meta.forwardedFor,
-      trustForwarded: this.config.loginCotasTrustForwardedFor === true,
-      trustedProxyCidrs: [
-        ...DEFAULT_TRUSTED_PROXY_CIDRS,
-        ...(this.config.loginCotasTrustedProxyCidrs ?? []),
-      ],
-    });
-    if (isAddressInCidrs(client, cidrs)) {
-      return;
-    }
-    await this.audit.record({
-      action: 'auth.login',
-      result: 'failure',
-      actorUserId: null,
-      correlationId: meta.correlationId,
-      ipAddress: meta.ipAddress,
-      metadata: {
-        reason: 'network_restricted',
-        peer: meta.peerAddress ?? null,
-        forwardedFor: meta.forwardedFor ?? null,
-      },
-    });
-    throw new DomainError(
-      ErrorCodes.loginNetworkRestricted,
-      403,
-      PublicMessages.loginNetworkRestricted,
-    );
-  }
-
   private async issueSession(
     user: UserRecord,
     meta: RequestMeta,
     deviceId?: string,
-    demo = false,
   ): Promise<Extract<LoginResult, { type: 'authenticated' }>> {
     const now = this.clock.now();
     const refreshToken = this.tokens.generateRefreshToken();
@@ -335,8 +220,7 @@ export class LoginUseCase {
         ipAddress: meta.ipAddress,
         metadata: {
           role: user.role,
-          auth: user.passwordHash ? 'local' : demo ? 'xui_demo' : 'xui',
-          demo,
+          auth: 'local',
         },
       },
       { deviceId: deviceId ?? null },

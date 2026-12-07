@@ -1,8 +1,13 @@
 # LOGIN COTAS solo desde la red corporativa
 
-**Alcance exclusivo:** el login normal por línea XUI (`POST /auth/login` con usuario **sin** `@`).  
-**No cambia:** emisión de tokens, refresh, logout, sesiones, dispositivos, correo/Google, panel staff (contraseña local), catálogo ni playback.  
-**STREAM CODE (Xtream):** sigue siendo cliente → XUI directo, con su configuración actual y desde cualquier red. El backend no participa.
+> **Retirado (2026-12):** el fallback a línea XUI en `POST /auth/login` (LOGIN COTAS / LOGIN DEMO) ya no existe.
+> El login acepta correo (`@`) y username local (staff/cliente con hash + MFA). La vinculación TV con Stream Code
+> usa `auth/device-link` con transferencia sellada — ver `docs/integraciones/INFORME_INTEGRACION_STREAM_CODE_QR.md`.
+> El resto de este documento describe el comportamiento histórico de la restricción CIDR.
+
+**Alcance histórico:** el login normal por línea XUI (`POST /auth/login` con usuario **sin** `@`).  
+**No cambia:** emisión de tokens, refresh, logout, sesiones, dispositivos, correo/Google, panel staff (contraseña local).  
+**STREAM CODE (Xtream):** cliente → proveedor directo; el backend no almacena bóveda de conexiones IPTV.
 
 ## Qué se implementó
 

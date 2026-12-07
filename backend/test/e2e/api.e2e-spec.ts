@@ -20,12 +20,13 @@ describe('API COTAS', () => {
     app = created.app;
     identity = created.identity;
     xui = created.xui;
-    const operatorPasswordHash = await argon2.hash(password, {
+    const customerPasswordHash = await argon2.hash(password, {
       type: argon2.argon2id,
       memoryCost: 4096,
       timeCost: 1,
       parallelism: 1,
     });
+    const operatorPasswordHash = customerPasswordHash;
     xui.liveCategories = [{ id: '1', name: 'Noticias', parentId: null }];
     xui.liveStreams = [
       {
@@ -57,17 +58,21 @@ describe('API COTAS', () => {
     for (const username of ['viewer.demo', 'other.demo', 'disabled.demo', 'operator.demo']) {
       xui.lines.set(username, password);
     }
-    addUser(identity, {
+    const viewer = addUser(identity, {
       username: 'viewer.demo',
+      displayName: 'Viewer Demo',
       role: 'CUSTOMER',
       status: 'ACTIVE',
+      passwordHash: customerPasswordHash,
       mfaEnabled: false,
       mfaSecretCiphertext: null,
     });
-    addUser(identity, {
+    const other = addUser(identity, {
       username: 'other.demo',
+      displayName: 'Other Demo',
       role: 'CUSTOMER',
       status: 'ACTIVE',
+      passwordHash: customerPasswordHash,
       mfaEnabled: false,
       mfaSecretCiphertext: null,
     });
@@ -75,6 +80,7 @@ describe('API COTAS', () => {
       username: 'disabled.demo',
       role: 'CUSTOMER',
       status: 'DISABLED',
+      passwordHash: customerPasswordHash,
       mfaEnabled: false,
       mfaSecretCiphertext: null,
     });
@@ -86,6 +92,8 @@ describe('API COTAS', () => {
       mfaEnabled: false,
       mfaSecretCiphertext: null,
     });
+    identity.seedLineCredentials(viewer.id, 'viewer.demo', password);
+    identity.seedLineCredentials(other.id, 'other.demo', password);
   });
 
   afterAll(async () => {
@@ -580,5 +588,83 @@ describe('API COTAS', () => {
       .get('/api/v1/catalog/series/404')
       .set('Authorization', `Bearer ${token}`)
       .expect(404);
+  });
+
+  it('device-link clásico y transferencia Stream Code sellada', async () => {
+    xui.line.maxConnections = 10;
+    const viewerUser = identity.users.find((u) => u.username === 'viewer.demo');
+    if (viewerUser) {
+      identity.setSubscriptionSnapshot(viewerUser.id, {
+        displayName: 'Viewer Demo',
+        username: 'viewer.demo',
+        expiresAt: '2026-12-31T23:59:59.000Z',
+        maxConnections: 10,
+        activeConnections: 0,
+        status: 'Active',
+        lastVerifiedAt: new Date().toISOString(),
+        source: 'cache',
+      });
+    }
+    const tvId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const classic = await http()
+      .post('/api/v1/auth/device-link/session')
+      .send({ deviceId: tvId, platform: 'tv', deviceName: 'LG Classic' })
+      .expect(200);
+    expect(classic.body.transferStreamCode).toBe(false);
+    expect(classic.body.linkCode).toHaveLength(8);
+
+    const mobile = await login('viewer.demo');
+    const token = mobile.body.accessToken as string;
+    await http()
+      .post('/api/v1/auth/device-link/approve')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ linkCode: classic.body.linkCode, deviceName: 'sala' })
+      .expect(200);
+    const redeemed = await http()
+      .get(`/api/v1/auth/device-link/session/${classic.body.linkCode}`)
+      .query({ deviceId: tvId })
+      .expect(200);
+    expect(redeemed.body.status).toBe('approved');
+    expect(redeemed.body.accessToken).toBeTruthy();
+    expect(redeemed.body.sealedConnection).toBeUndefined();
+
+    const tvTransfer = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
+    const pubKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const transfer = await http()
+      .post('/api/v1/auth/device-link/session')
+      .send({
+        deviceId: tvTransfer,
+        platform: 'android-tv',
+        transferStreamCode: true,
+        devicePublicKey: pubKey,
+      })
+      .expect(200);
+    expect(transfer.body.transferStreamCode).toBe(true);
+    expect(transfer.body.sealAlg).toBe('x25519-sealbox-v1');
+
+    const missingSeal = await http()
+      .post('/api/v1/auth/device-link/approve')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ linkCode: transfer.body.linkCode });
+    expect(missingSeal.status).toBe(400);
+    expect(missingSeal.body.code).toBe('DEVICE_LINK_SEAL_REQUIRED');
+
+    const sealed = {
+      ciphertext: 'c2VhbGVkLWZha2UtY2lwaGVydGV4dC1mb3ItZTJl',
+      nonce: 'bm9uY2UtZTJlLXRlc3Q',
+      alg: 'x25519-sealbox-v1',
+    };
+    await http()
+      .post('/api/v1/auth/device-link/approve')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ linkCode: transfer.body.linkCode, sealedConnection: sealed, deviceName: 'tv-stream' })
+      .expect(200);
+    const withSeal = await http()
+      .get(`/api/v1/auth/device-link/session/${transfer.body.linkCode}`)
+      .query({ deviceId: tvTransfer })
+      .expect(200);
+    expect(withSeal.body.status).toBe('approved');
+    expect(withSeal.body.sealedConnection).toEqual(sealed);
+    expect(JSON.stringify(withSeal.body)).not.toContain('http://');
   });
 });

@@ -68,7 +68,11 @@ export class DeviceLinkController {
   ) {
     return this.links.approve(
       user,
-      { linkCode: body.linkCode.toUpperCase(), deviceName: body.deviceName },
+      {
+        linkCode: body.linkCode.toUpperCase(),
+        deviceName: body.deviceName,
+        sealedConnection: body.sealedConnection,
+      },
       requestMeta(req),
     );
   }

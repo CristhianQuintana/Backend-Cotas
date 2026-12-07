@@ -504,6 +504,12 @@ export class InMemoryIdentity
       approverUserId: null,
       deviceId: null,
       createdAt: input.now,
+      transferEnabled: input.transferEnabled === true,
+      devicePublicKey: input.devicePublicKey?.trim().slice(0, 512) || null,
+      sealAlg: input.sealAlg?.trim().slice(0, 64) || null,
+      sealedConnectionCiphertext: null,
+      sealedNonce: null,
+      sealedDeliveredAt: null,
     };
     this.linkChallenges.push(row);
     return row;
@@ -526,6 +532,15 @@ export class InMemoryIdentity
     row.deviceId = input.deviceId;
     if (input.deviceName?.trim()) {
       row.deviceName = input.deviceName.trim().slice(0, 80);
+    }
+    if (input.sealedConnectionCiphertext) {
+      row.sealedConnectionCiphertext = input.sealedConnectionCiphertext;
+    }
+    if (input.sealedNonce) {
+      row.sealedNonce = input.sealedNonce;
+    }
+    if (input.sealAlg) {
+      row.sealAlg = input.sealAlg;
     }
     return row;
   }
@@ -551,9 +566,23 @@ export class InMemoryIdentity
     return row;
   }
 
+  async markSealedDelivered(id: string, now: Date): Promise<DeviceLinkChallengeRecord | null> {
+    const row = this.linkChallenges.find((item) => item.id === id && item.sealedDeliveredAt === null);
+    if (!row) {
+      return null;
+    }
+    row.sealedDeliveredAt = now;
+    return row;
+  }
+
   /** Prueba: fija snapshot de cupo para el usuario. */
   setSubscriptionSnapshot(userId: string, snapshot: SubscriptionSnapshot): void {
     this.snapshots.set(userId, snapshot);
+  }
+
+  /** Prueba: adjunta credenciales de línea (catálogo) sin pasar por acceptLine. */
+  seedLineCredentials(userId: string, username: string, password: string): void {
+    this.lines.set(userId, { username, password });
   }
 
   async enableMfa(id: string): Promise<void> {

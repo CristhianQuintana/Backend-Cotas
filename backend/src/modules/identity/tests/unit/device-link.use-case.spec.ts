@@ -177,4 +177,62 @@ describe('device-link QR', () => {
       useCase.poll({ linkCode: created.linkCode, deviceId: 'otro-device-id-xx' }, meta),
     ).rejects.toBeInstanceOf(DomainError);
   });
+
+  it('transferStreamCode exige devicePublicKey al crear', async () => {
+    const { useCase } = setup();
+    await expect(
+      useCase.createSession({ deviceId: tvDeviceId, platform: 'tv', transferStreamCode: true }),
+    ).rejects.toThrow(PublicMessages.deviceLinkPublicKeyRequired);
+  });
+
+  it('approve de transferencia sin sealedConnection falla; con sobre el poll lo entrega una vez', async () => {
+    const { useCase, mobile, identity } = setup();
+    const pubKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const created = await useCase.createSession({
+      deviceId: tvDeviceId,
+      platform: 'tv',
+      transferStreamCode: true,
+      devicePublicKey: pubKey,
+    });
+    expect(created.transferStreamCode).toBe(true);
+    expect(created.sealAlg).toBe('x25519-sealbox-v1');
+    expect(created.qrPayload).toContain('transfer=1');
+    expect(created.qrPayload).toContain(`pk=${encodeURIComponent(pubKey)}`);
+    expect(identity.linkChallenges[0]?.devicePublicKey).toBe(pubKey);
+
+    await expect(
+      useCase.approve(mobile, { linkCode: created.linkCode }, meta),
+    ).rejects.toThrow(PublicMessages.deviceLinkSealRequired);
+
+    const sealed = {
+      ciphertext: 'c2VhbGVkLWZha2UtY2lwaGVydGV4dC1mb3ItdGVzdHM',
+      nonce: 'bm9uY2UtdGVzdA',
+      alg: 'x25519-sealbox-v1',
+    };
+    const approved = await useCase.approve(
+      mobile,
+      { linkCode: created.linkCode, sealedConnection: sealed },
+      meta,
+    );
+    expect(approved.transferStreamCode).toBe(true);
+
+    const redeemed = await useCase.poll({ linkCode: created.linkCode, deviceId: tvDeviceId }, meta);
+    expect(redeemed.status).toBe('approved');
+    if (redeemed.status !== 'approved') {
+      throw new Error('esperado approved');
+    }
+    expect(redeemed.sealedConnection).toEqual(sealed);
+    expect(redeemed.accessToken).toBeTruthy();
+
+    const again = await useCase.poll({ linkCode: created.linkCode, deviceId: tvDeviceId }, meta);
+    expect(again.status).toBe('consumed');
+    if (again.status === 'consumed') {
+      expect(again.sealedConnection).toEqual(sealed);
+    }
+
+    // Fuera de la ventana de reintento: solo consumed sin sobre.
+    clock.now = () => new Date('2026-11-05T18:05:00.000Z');
+    const late = await useCase.poll({ linkCode: created.linkCode, deviceId: tvDeviceId }, meta);
+    expect(late).toEqual({ status: 'consumed' });
+  });
 });
