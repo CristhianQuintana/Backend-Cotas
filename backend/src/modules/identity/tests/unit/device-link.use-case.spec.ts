@@ -200,9 +200,9 @@ describe('device-link QR', () => {
     expect(created.qrPayload).toContain(`pk=${encodeURIComponent(pubKey)}`);
     expect(identity.linkChallenges[0]?.devicePublicKey).toBe(pubKey);
 
-    await expect(
-      useCase.approve(mobile, { linkCode: created.linkCode }, meta),
-    ).rejects.toThrow(PublicMessages.deviceLinkSealRequired);
+    await expect(useCase.approve(mobile, { linkCode: created.linkCode }, meta)).rejects.toThrow(
+      PublicMessages.deviceLinkSealRequired,
+    );
 
     const sealed = {
       ciphertext: 'c2VhbGVkLWZha2UtY2lwaGVydGV4dC1mb3ItdGVzdHM',

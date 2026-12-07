@@ -416,9 +416,7 @@ function buildQrPayload(
     return base;
   }
   const withFlag = `${base}&transfer=1`;
-  return devicePublicKey
-    ? `${withFlag}&pk=${encodeURIComponent(devicePublicKey)}`
-    : withFlag;
+  return devicePublicKey ? `${withFlag}&pk=${encodeURIComponent(devicePublicKey)}` : withFlag;
 }
 
 function mapPlatform(value: string | undefined): DevicePlatformCode {

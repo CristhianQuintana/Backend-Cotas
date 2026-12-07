@@ -567,7 +567,9 @@ export class InMemoryIdentity
   }
 
   async markSealedDelivered(id: string, now: Date): Promise<DeviceLinkChallengeRecord | null> {
-    const row = this.linkChallenges.find((item) => item.id === id && item.sealedDeliveredAt === null);
+    const row = this.linkChallenges.find(
+      (item) => item.id === id && item.sealedDeliveredAt === null,
+    );
     if (!row) {
       return null;
     }
