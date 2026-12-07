@@ -310,11 +310,7 @@ export interface LineAccess {
     deviceId: string,
   ): Promise<DeviceRemoteRevokeTarget | null>;
   upsertStreamCodeMetadata(input: UpsertStreamCodeInput): Promise<'ok' | 'not_found'>;
-  clearStreamCodeMetadata(
-    userId: string,
-    deviceId: string,
-    now: Date,
-  ): Promise<'ok' | 'not_found'>;
+  clearStreamCodeMetadata(userId: string, deviceId: string, now: Date): Promise<'ok' | 'not_found'>;
   /** Ajusta ACTIVE al cupo actual (p. ej. tras bajar max_connections en XUI). */
   enforceDeviceQuota(
     userId: string,

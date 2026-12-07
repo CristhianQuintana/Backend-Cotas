@@ -145,13 +145,7 @@ describe('Stream Code metadata + cierre forzado', () => {
     );
 
     await identity.setPushToken(user.id, tvSessionId, 'fcm-tv-token', 'android', clock.now());
-    await identity.setPushToken(
-      user.id,
-      phoneSessionId,
-      'fcm-phone-token',
-      'android',
-      clock.now(),
-    );
+    await identity.setPushToken(user.id, phoneSessionId, 'fcm-phone-token', 'android', clock.now());
     await identity.upsertStreamCodeMetadata({
       userId: user.id,
       deviceId: tvId,
