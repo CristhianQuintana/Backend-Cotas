@@ -150,10 +150,11 @@ Cada plataforma usa su Client ID; el backend acepta la lista en `GOOGLE_OAUTH_CL
 
 **Pruebas (activos en el servidor):**
 
-- Móvil/TV: `652893487449-he614hftcqj3cspvsa5md846fp0vac95.apps.googleusercontent.com`
-- Web: `652893487449-jcgsi4g4eao15vjgp2vq91npfjqo4r4p.apps.googleusercontent.com`
+- Móvil/TV local: `652893487449-he614hftcqj3cspvsa5md846fp0vac95.apps.googleusercontent.com`
+- Móvil Play: `652893487449-htrsimo4c4gjhref1g15phtnu839ri31.apps.googleusercontent.com`
+- Web (`serverClientId`): `652893487449-jcgsi4g4eao15vjgp2vq91npfjqo4r4p.apps.googleusercontent.com`
 
-El backend debe tener `GOOGLE_SIGNIN_ENABLED=true` y ambos IDs en `GOOGLE_OAUTH_CLIENT_IDS`.
+El backend debe tener `GOOGLE_SIGNIN_ENABLED=true` y los tres IDs en `GOOGLE_OAUTH_CLIENT_IDS`.
 
 ---
 

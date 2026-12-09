@@ -18,6 +18,30 @@ export interface VerifiedGoogleIdentity {
   audience: string;
 }
 
+/** Solo claims públicos del JWT (sin verificar firma). Nunca devolver/loguear el token. */
+export function peekGoogleIdTokenClaims(idToken: string): {
+  aud: string | null;
+  azp: string | null;
+} {
+  try {
+    const parts = idToken.trim().split('.');
+    if (parts.length < 2 || !parts[1]) {
+      return { aud: null, azp: null };
+    }
+    const json = Buffer.from(parts[1].replace(/-/gu, '+').replace(/_/gu, '/'), 'base64').toString(
+      'utf8',
+    );
+    const payload = JSON.parse(json) as { aud?: unknown; azp?: unknown };
+    const aud = Array.isArray(payload.aud)
+      ? String(payload.aud[0] ?? '').trim()
+      : String(payload.aud ?? '').trim();
+    const azp = typeof payload.azp === 'string' ? payload.azp.trim() : null;
+    return { aud: aud || null, azp: azp || null };
+  } catch {
+    return { aud: null, azp: null };
+  }
+}
+
 @Injectable()
 export class GoogleIdTokenVerifier {
   constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {}

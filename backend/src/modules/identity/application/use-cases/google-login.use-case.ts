@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { RequestMeta } from '../../../../common/logging/request-meta';
 import {
   DomainError,
@@ -26,7 +26,10 @@ import {
   type TokenService,
   type UserRepository,
 } from '../../domain/ports/identity.ports';
-import { GoogleIdTokenVerifier } from '../../infrastructure/google/google-id-token.verifier';
+import {
+  GoogleIdTokenVerifier,
+  peekGoogleIdTokenClaims,
+} from '../../infrastructure/google/google-id-token.verifier';
 import type { LoginResult } from './login.use-case';
 
 export interface GoogleLoginCommand {
@@ -42,6 +45,8 @@ export interface GoogleLoginCommand {
 
 @Injectable()
 export class GoogleLoginUseCase {
+  private readonly logger = new Logger(GoogleLoginUseCase.name);
+
   constructor(
     @Inject(GoogleIdTokenVerifier) private readonly google: GoogleIdTokenVerifier,
     @Inject(USER_REPOSITORY) private readonly users: UserRepository,
@@ -56,7 +61,31 @@ export class GoogleLoginUseCase {
   ) {}
 
   async execute(command: GoogleLoginCommand): Promise<LoginResult> {
-    const identity = await this.google.verify(command.idToken);
+    let identity;
+    try {
+      identity = await this.google.verify(command.idToken);
+    } catch (error) {
+      const peek = peekGoogleIdTokenClaims(command.idToken);
+      const code = error instanceof DomainError ? error.code : ErrorCodes.googleTokenInvalid;
+      const statusCode = error instanceof DomainError ? error.statusCode : 401;
+      this.logger.warn(
+        `auth.google verify failed correlationId=${command.meta.correlationId} status=${statusCode} code=${code} aud=${peek.aud ?? '-'} azp=${peek.azp ?? '-'}`,
+      );
+      await this.audit.record({
+        action: 'auth.google',
+        result: 'failure',
+        actorUserId: null,
+        correlationId: command.meta.correlationId,
+        ipAddress: command.meta.ipAddress,
+        metadata: {
+          reason: code,
+          statusCode,
+          aud: peek.aud,
+          azp: peek.azp,
+        },
+      });
+      throw error;
+    }
     const existingLink = await this.identities.findByProviderSubject('google', identity.subject);
     if (existingLink) {
       const user = await this.users.findById(existingLink.userId);

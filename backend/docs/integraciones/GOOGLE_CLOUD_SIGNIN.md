@@ -35,10 +35,11 @@ El backend valida que el claim `aud` del ID token esté en esa lista.
 
 | Plataforma | Client ID |
 | --- | --- |
-| App móvil / TV | `652893487449-he614hftcqj3cspvsa5md846fp0vac95.apps.googleusercontent.com` |
-| App web | `652893487449-jcgsi4g4eao15vjgp2vq91npfjqo4r4p.apps.googleusercontent.com` |
+| App móvil / TV (local / debug) | `652893487449-he614hftcqj3cspvsa5md846fp0vac95.apps.googleusercontent.com` |
+| App móvil Play (release) | `652893487449-htrsimo4c4gjhref1g15phtnu839ri31.apps.googleusercontent.com` |
+| App web (`serverClientId` / TV QR) | `652893487449-jcgsi4g4eao15vjgp2vq91npfjqo4r4p.apps.googleusercontent.com` |
 
-El **client secret** web no se versiona: vive solo en `/opt/cotas/env/.env` (o secreto de GitHub `GOOGLE_OAUTH_WEB_CLIENT_SECRET`). La verificación del Google ID token en el backend **no** usa ese secret; solo la lista de Client IDs (`aud`).
+El **client secret** web no se versiona: vive solo en `/opt/cotas/env/.env` (o secreto de GitHub `GOOGLE_OAUTH_WEB_CLIENT_SECRET`). La verificación del Google ID token en el backend **no** usa ese secret; solo la lista de Client IDs (`aud`). El claim `azp` (cliente Android autorizado) **no** se exige aparte; si el token trae `aud` = cliente Android de Play, ese ID debe estar en la lista.
 
 ## 3. Secretos
 

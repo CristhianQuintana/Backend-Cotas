@@ -102,7 +102,8 @@ jobs:
           # Client IDs OAuth de pruebas (aud). El secret web va por GitHub Environment Secret
           # GOOGLE_OAUTH_WEB_CLIENT_SECRET si hace falta; la verificación de ID token no lo usa.
           DEPLOY_GOOGLE_SIGNIN_ENABLED: "true"
-          DEPLOY_GOOGLE_OAUTH_CLIENT_IDS: "652893487449-he614hftcqj3cspvsa5md846fp0vac95.apps.googleusercontent.com,652893487449-jcgsi4g4eao15vjgp2vq91npfjqo4r4p.apps.googleusercontent.com"
+          # aud autorizados: Android (debug/local), Android (Play), Web (serverClientId / TV QR).
+          DEPLOY_GOOGLE_OAUTH_CLIENT_IDS: "652893487449-he614hftcqj3cspvsa5md846fp0vac95.apps.googleusercontent.com,652893487449-htrsimo4c4gjhref1g15phtnu839ri31.apps.googleusercontent.com,652893487449-jcgsi4g4eao15vjgp2vq91npfjqo4r4p.apps.googleusercontent.com"
           DEPLOY_GOOGLE_OAUTH_WEB_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_WEB_CLIENT_SECRET }}
           # LOGIN COTAS solo desde la red corporativa. Ajustable con la variable de entorno
           # LOGIN_COTAS_ALLOWED_CIDRS del environment `pruebas` (CSV de CIDR).
