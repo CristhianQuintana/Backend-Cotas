@@ -1,0 +1,75 @@
+name: diag-google-auth
+
+# Solo lectura. Revisa Client IDs efectivos, auditoría auth.google y logs recientes.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diag-google-auth-pruebas
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: [self-hosted, linux, cotas-pruebas]
+    environment: pruebas
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Diagnóstico Google Sign-In
+        env:
+          ENV_FILE: /opt/cotas/env/.env
+          COMPOSE_DIR: ${{ github.workspace }}/backend
+        run: |
+          set -eu
+          cd "$COMPOSE_DIR"
+          ln -sfn "$ENV_FILE" .env
+          pg_user=$(grep -E '^POSTGRES_USER=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true)
+          pg_db=$(grep -E '^POSTGRES_DB=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true)
+          pg_user=${pg_user:-cotas}
+          pg_db=${pg_db:-cotas_dev}
+
+          echo "=== GOOGLE_* efectivo (IDs enmascarados) ==="
+          grep -E '^GOOGLE_SIGNIN_ENABLED=' "$ENV_FILE" || true
+          ids=$(grep -E '^GOOGLE_OAUTH_CLIENT_IDS=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true)
+          echo "count=$(printf '%s' "$ids" | awk -F, '{print NF}')"
+          printf '%s\n' "$ids" | tr ',' '\n' | while IFS= read -r id; do
+            id=$(printf '%s' "$id" | tr -d ' ')
+            [ -z "$id" ] && continue
+            prefix=$(printf '%s' "$id" | cut -c1-20)
+            suffix=$(printf '%s' "$id" | awk '{print substr($0,length($0)-28)}')
+            echo "id=${prefix}...${suffix}"
+          done
+
+          echo "=== imagen backend actual ==="
+          cat /opt/cotas/state/current-image 2>/dev/null || true
+          docker compose ps backend --format '{{.Service}} {{.Status}} {{.Image}}' || true
+
+          echo "=== auditoría auth.google (últimas 24 h) ==="
+          docker compose exec -T postgres psql -U "$pg_user" -d "$pg_db" -c "
+            SELECT created_at,
+                   result,
+                   left(correlation_id::text, 8) AS corr,
+                   metadata->>'reason' AS reason,
+                   metadata->>'statusCode' AS status,
+                   metadata->>'aud' AS aud,
+                   metadata->>'azp' AS azp
+            FROM audit_logs
+            WHERE action = 'auth.google'
+              AND created_at > now() - interval '24 hours'
+            ORDER BY created_at DESC
+            LIMIT 40;"
+
+          echo "=== conteo auth.google 24 h ==="
+          docker compose exec -T postgres psql -U "$pg_user" -d "$pg_db" -c "
+            SELECT result, metadata->>'reason' AS reason, count(*)
+            FROM audit_logs
+            WHERE action = 'auth.google'
+              AND created_at > now() - interval '24 hours'
+            GROUP BY 1, 2
+            ORDER BY 3 DESC;"
+
+          echo "=== logs backend (auth.google / GOOGLE_) últimas ~200 líneas filtradas ==="
+          docker compose logs backend --tail=400 2>/dev/null | grep -E 'auth\.google|GOOGLE_|google verify' | tail -n 80 || true
